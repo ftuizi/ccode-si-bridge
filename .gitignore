@@ -1,0 +1,5 @@
+# build output
+/ccode-proxy
+/ccodepro-proxy
+*.log
+.DS_Store

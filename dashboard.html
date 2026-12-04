@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ccodepro proxy</title>
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#242c37; --fg:#d7dee8; --dim:#7d8899;
+          --ok:#4ade80; --err:#f87171; --accent:#67a8ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--fg);
+         font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; }
+  h1 { font-size:15px; font-weight:600; margin:0 0 4px; letter-spacing:.04em; }
+  h1 span { color:var(--dim); font-weight:400; }
+  .sub { color:var(--dim); font-size:12px; margin-bottom:20px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr));
+           gap:10px; margin-bottom:22px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .card .k { color:var(--dim); font-size:11px; text-transform:uppercase; letter-spacing:.06em; }
+  .card .v { font-size:22px; margin-top:4px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.07em; color:var(--dim);
+       margin:22px 0 8px; font-weight:600; }
+  table { width:100%; border-collapse:collapse; background:var(--panel);
+          border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  th,td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--line);
+          white-space:nowrap; font-size:12.5px; }
+  th { color:var(--dim); font-weight:500; background:#12171e; }
+  tr:last-child td { border-bottom:0; }
+  td.num { text-align:right; }
+  .ok { color:var(--ok); } .err { color:var(--err); } .dim { color:var(--dim); }
+  .bar { position:relative; background:#1d2430; border-radius:4px; height:14px; min-width:60px; }
+  .bar i { position:absolute; inset:0 auto 0 0; background:var(--accent); border-radius:4px; opacity:.55; }
+  .bar b { position:relative; padding:0 6px; font-weight:400; font-size:11px; line-height:14px; }
+  .wrap { overflow-x:auto; }
+</style>
+</head>
+<body>
+<h1>ccodepro proxy <span>api.ccode.si &middot; UA Bun</span></h1>
+<div class="sub" id="sub">loading…</div>
+
+<div class="cards">
+  <div class="card"><div class="k">requests</div><div class="v" id="total">–</div></div>
+  <div class="card"><div class="k">errors</div><div class="v" id="errors">–</div></div>
+  <div class="card"><div class="k">tokens</div><div class="v" id="tokens">–</div></div>
+  <div class="card"><div class="k">uptime</div><div class="v" id="uptime">–</div></div>
+</div>
+
+<h2>Models</h2>
+<div class="wrap"><table id="models"><thead>
+  <tr><th>model</th><th class="num">calls</th><th class="num">errors</th>
+      <th class="num">tokens</th><th>share</th></tr>
+</thead><tbody></tbody></table></div>
+
+<h2>Recent</h2>
+<div class="wrap"><table id="recent"><thead>
+  <tr><th>time</th><th>model</th><th class="num">status</th><th class="num">ms</th>
+      <th class="num">tokens</th><th>stream</th></tr>
+</thead><tbody></tbody></table></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const fmt = n => n >= 1e6 ? (n/1e6).toFixed(1)+'M' : n >= 1e3 ? (n/1e3).toFixed(1)+'k' : n;
+const dur = s => { const h=Math.floor(s/3600), m=Math.floor(s%3600/60); return h? h+'h '+m+'m' : m? m+'m '+(s%60)+'s' : s+'s'; };
+
+async function tick() {
+  let d;
+  try { const r = await fetch('stats', {cache:'no-store'}); d = await r.json(); }
+  catch (e) { $('sub').textContent = 'stats unavailable: ' + e; return; }
+
+  $('sub').textContent = `up ${dur(d.uptime_s)} · ${fmt(d.bytes)} bytes relayed · refreshing every 2s`;
+  $('total').textContent = fmt(d.total);
+  $('errors').textContent = fmt(d.errors);
+  $('errors').className = 'v' + (d.errors ? ' err' : '');
+  $('tokens').textContent = fmt(d.tokens);
+  $('uptime').textContent = dur(d.uptime_s);
+
+  const max = Math.max(1, ...d.models.map(m => m.calls));
+  $('models').tBodies[0].innerHTML = d.models.length ? d.models.map(m => `
+    <tr><td>${esc(m.model)}</td>
+      <td class="num">${fmt(m.calls)}</td>
+      <td class="num ${m.errors?'err':'dim'}">${m.errors||''}</td>
+      <td class="num">${fmt(m.tokens)}</td>
+      <td><div class="bar"><i style="width:${Math.round(m.calls/max*100)}%"></i><b>${Math.round(m.calls/max*100)}%</b></div></td>
+    </tr>`).join('') : '<tr><td colspan="5" class="dim">no calls yet</td></tr>';
+
+  $('recent').tBodies[0].innerHTML = d.recent.length ? d.recent.map(e => `
+    <tr>
+      <td class="dim">${new Date(e.time).toLocaleTimeString()}</td>
+      <td>${esc(e.model)}</td>
+      <td class="num ${e.status<400?'ok':'err'}">${e.status||''}${e.error?' '+esc(e.error.slice(0,40)):''}</td>
+      <td class="num">${e.ms}</td>
+      <td class="num">${e.tokens||''}</td>
+      <td class="dim">${e.stream?'yes':''}</td>
+    </tr>`).join('') : '<tr><td colspan="6" class="dim">nothing yet</td></tr>';
+}
+tick();
+setInterval(tick, 2000);
+</script>
+</body>
+</html>
